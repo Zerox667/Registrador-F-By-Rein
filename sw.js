@@ -2,7 +2,7 @@
  * Service Worker de Bóveda VE - Modo 100% Cache-First Offline
  * Sirve la aplicación, estilos y motor OCR al instante desde la caché local sin esperar red.
  */
-const CACHE_NAME = 'boveda-ve-pwa-v7';
+const CACHE_NAME = 'boveda-ve-pwa-v8';
 
 const CORE_ASSETS = [
   './',
@@ -14,10 +14,19 @@ const CORE_ASSETS = [
   'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js'
 ];
 
+const RATE_HOSTS = [
+  'bcv.today',
+  'rates.dolarvzla.com',
+  'cdn.jsdelivr.net'
+];
+
+function isRateRequest(url) {
+  return RATE_HOSTS.some((host) => url.hostname.includes(host)) && url.pathname.includes('rate');
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
-      // Guardar cada archivo esencial individualmente para que un fallo externo no aborte la instalación
       await Promise.allSettled(
         CORE_ASSETS.map(async (url) => {
           try {
@@ -27,7 +36,6 @@ self.addEventListener('install', (event) => {
               await cache.put(url, res);
             }
           } catch (_) {
-            // Fallback sin cors si el servidor externo lo requiere
             try {
               const resNoCors = await fetch(url, { mode: 'no-cors' });
               if (resNoCors) await cache.put(url, resNoCors);
@@ -56,7 +64,18 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(event.request.url);
 
-  // 1. Si el usuario abre la app o navega (ej. / o /index.html), devolver SIEMPRE index.html desde caché al instante
+  // Las consultas de tasa BCV van directo a red y nunca se guardan en caché offline
+  if (isRateRequest(url)) {
+    event.respondWith(
+      fetch(event.request).catch(() => new Response('{}', {
+        status: 503,
+        headers: { 'Content-Type': 'application/json' }
+      }))
+    );
+    return;
+  }
+
+  // Navegación principal: devolver desde caché al instante y actualizar en segundo plano
   if (event.request.mode === 'navigate') {
     event.respondWith(
       caches.match('./index.html').then((cachedPage) => {
@@ -76,7 +95,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 2. Para scripts, Tailwind, fuentes e íconos: Cache-First con actualización en segundo plano
+  // Recursos estáticos, Tailwind y Tesseract: Cache-First con actualización en segundo plano
   event.respondWith(
     caches.match(event.request, { ignoreSearch: true }).then((cached) => {
       const fetchPromise = fetch(event.request)
@@ -95,4 +114,3 @@ self.addEventListener('fetch', (event) => {
     })
   );
 });
-```
